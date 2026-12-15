@@ -1,3 +1,4 @@
+
 """
 O2-TI - lichtmeter
 
@@ -14,7 +15,7 @@ Connections: MAX7219 LED Matrix to Raspberry Pi Pico W
 """
 
 #import
-import network, socket
+import network, socket, gc
 from machine import Pin, SPI, ADC # pyright: ignore[reportMissingImports, reportMissingModuleSource]
 import utime # pyright: ignore[reportMissingImports, reportMissingModuleSource]
 
@@ -160,12 +161,30 @@ def do_meting():
 def handle_client(client):
     try:
         client.settimeout(1)
-        client.recv(1024)
-        send_page(client, "200 OK", build_page())
+        request = client.recv(1024)
+
+        if request:
+            send_page(client, "200 OK", build_page())
+
     except Exception as e:
         print("web dingen kapot:", e)
     finally:
         client.close()
+        gc.collect()
+
+def create_server():
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("0.0.0.0", 80))
+    server.listen(2)
+    server.settimeout(0.05)
+    return server
+
+def socket_timeout(e):
+    message = str(e).lower()
+    code = e.args[0] if e.args else None
+
+    return code in (11, 110, -11, -110) or any(term in message for term in ("timed out", "etimedout", "eagain", "ewouldblock"))
 
 #autoconfig
 spi = SPI(1, baudrate=10_000_000, sck=Pin(10), mosi=Pin(11))
@@ -193,13 +212,11 @@ try:
 except:
     pass
 
-s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("0.0.0.0", 80))
-s.listen(1)
-s.settimeout(0.05) # korte timeout zodat metingen doorgaan zonder bezoekers
+s = create_server()
 
 def main():
+    global s
+
     do_meting() # eerste meting direct bij het starten
 
     while True:
@@ -209,8 +226,26 @@ def main():
         try:
             client, addr = s.accept()
             handle_client(client)
-        except OSError:
-            continue
+
+        except OSError as e:
+            if socket_timeout(e):
+                continue
+
+            print("server socket kapot:", e)
+
+            try:
+                s.close()
+            except:
+                pass
+
+            utime.sleep(1)
+
+            try:
+                s = create_server()
+                print("Webserver opnieuw gestart.")
+            except OSError as restart_error:
+                print("server restart mislukt:", restart_error)
+                utime.sleep(1)
 
 if __name__ == "__main__":
     try:
