@@ -30,6 +30,7 @@ max_metingen = 10
 licht_pin = 26
 
 metingen = [] # lijstje met (tijd, licht) tuples
+matrix_metingen = [] # laatste 8 metingen voor de matrix
 laatste_licht = 0
 start_tijd = utime.time()
 laatste_meting = start_tijd
@@ -40,14 +41,26 @@ if brightness < 0 or brightness > 15:
 
 #functions
 def read_light():
-    raw = licht.read_u16() # 12-bit ADC, read_u16 schaalt naar 0 - 65535
-    return round(raw / 65535 * 100) # meer licht = lagere LDR weerstand = hogere spanning
+    raw = licht.read_u16()
+    print("ADC:", raw)
+    return round(raw / 65535 * 100) # relatieve ADC waarde, geen lux
 
 def draw_bar(procent):
+    procent = max(0, min(100, procent))
+    matrix_metingen.append(procent)
+
+    if len(matrix_metingen) > 8:
+        matrix_metingen.pop(0)
+
     display.fill(0)
 
-    for x in range(round(procent / 100 * 8)):
-        display.vline(x, 0, 8, 1)
+    offset = 8 - len(matrix_metingen)
+
+    for x, waarde in enumerate(matrix_metingen):
+        hoogte = round(waarde / 100 * 7)
+
+        if hoogte > 0:
+            display.vline(offset + x, 8 - hoogte, hoogte, 1)
 
     display.show()
 
@@ -58,30 +71,74 @@ def build_page():
         rows += "<tr><td>{}</td><td>{}%</td></tr>".format(tijd, waarde)
 
     if rows == "":
-        rows = "<tr><td>-</td><td>-</td></tr>"
+        rows = '<tr><td colspan="2">Nog geen metingen.</td></tr>'
 
     pagina = """<!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"><title>Lichtmeter</title>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="2">
+<title>Lichtmeter</title>
 <style>
-body{font-family:Roboto,sans-serif;background:#111;color:#eee;display:flex;flex-direction:column;align-items:center;padding:2rem}
-h1{font-size:clamp(1.5rem,4vw,2.5rem);margin-bottom:0}
-p{color:#9ad}
-table{border-collapse:collapse;margin-top:1rem}
-td,th{padding:.4rem 1.4rem;border-bottom:1px solid #333;text-align:left}
-</style></head>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font-family:Roboto,Arial,sans-serif;background:#0b1020;color:#f2f4f8;padding:32px 16px}
+main{width:100%;max-width:560px;margin:auto}
+header{margin-bottom:24px}
+.tag{color:#7c9dff;font-size:.8rem;font-weight:700;letter-spacing:.15em}
+h1{font-size:2rem;margin:8px 0}
+.subtitle{color:#929db5;margin:0}
+.card{background:#151e33;border:1px solid #293653;border-radius:18px;padding:24px;margin-bottom:24px}
+.label{font-size:.8rem;color:#929db5;letter-spacing:.1em}
+.value{font-size:4rem;font-weight:700;letter-spacing:-.06em;margin:12px 0}
+.value span{font-size:1.5rem;color:#7c9dff;margin-left:4px}
+.meter{height:10px;background:#293653;border-radius:20px;overflow:hidden}
+.meter div{height:100%;background:#7c9dff;border-radius:20px}
+.note{font-size:.8rem;color:#929db5;margin:14px 0 0}
+.history-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+h2{font-size:1.1rem;margin:0}
+.history-head span{font-size:.8rem;color:#929db5}
+table{width:100%;border-collapse:collapse;background:#151e33;border-radius:14px;overflow:hidden}
+td,th{padding:14px 16px;text-align:left;border-bottom:1px solid #293653}
+th{font-size:.75rem;color:#929db5;font-weight:600}
+td{font-size:.9rem}
+td:last-child{color:#7c9dff;font-weight:700}
+tr:last-child td{border-bottom:none}
+</style>
+</head>
 <body>
+<main>
+<header>
+<div class="tag">O2-TI / SENSOR</div>
 <h1>Lichtmeter</h1>
-<p>laatste meting: """ + str(laatste_licht) + """% (ik onthoud er maar 10)</p>
-<table><tr><th>tijd sinds start (uu:mm:ss)</th><th>licht</th></tr>"""
+<p class="subtitle">Live metingen van de GL5537 lichtsensor</p>
+</header>
+
+<section class="card">
+<div class="label">HUIDIG LICHTNIVEAU</div>
+<div class="value">""" + str(laatste_licht) + """<span>%</span></div>
+<div class="meter"><div style="width:""" + str(laatste_licht) + """%;"></div></div>
+<p class="note">Automatische meting iedere 2 seconden. Laatste 10 metingen worden bewaard.</p>
+</section>
+
+<section>
+<div class="history-head">
+<h2>Meetgeschiedenis</h2>
+<span>Laatste 10</span>
+</div>
+<table>
+<tr><th>Tijd sinds start</th><th>Licht</th></tr>"""
     pagina += rows + """</table>
+</section>
+</main>
 </body>
 </html>"""
+
     return pagina
 
 def send_page(client, status, body):
     body = body.encode("utf-8")
-    header = "HTTP/1.1 {}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n".format(status, len(body))
+    header = "HTTP/1.1 {}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".format(status, len(body))
     client.sendall(header.encode("utf-8") + body)
 
 def do_meting():
