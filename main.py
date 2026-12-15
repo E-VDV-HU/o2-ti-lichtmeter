@@ -188,6 +188,11 @@ while not ap.active():
 
 print("AP up:", ap.ifconfig()[0]) # meestal 192.168.4.1
 
+try:
+    s.close() # close previous server if it still exists
+except:
+    pass
+
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("0.0.0.0", 80))
@@ -208,4 +213,10 @@ def main():
             continue
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("Server stopped.")
+    finally:
+        s.close()
+        print("Server socket closed.")
